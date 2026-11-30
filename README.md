@@ -9,7 +9,7 @@ Why this direction: Python BLE libraries such as `bleak` only support the centra
 ## Phone app
 
 ```
-./gradlew assembleDebug   # or: gradle assembleDebug
+gradle assembleDebug      # Gradle 9.x, JDK 17, Android SDK 36
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
