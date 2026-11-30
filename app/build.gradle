@@ -1,0 +1,15 @@
+plugins {
+    id 'com.android.application'
+}
+android {
+    namespace 'com.ktaolab.airwire'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'com.ktaolab.airwire'
+        minSdk 33
+        targetSdk 36
+        versionCode 1
+        versionName "0.1"
+    }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
