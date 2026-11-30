@@ -21,6 +21,19 @@ A prebuilt APK is attached to each GitHub release.
 
 The screen stays on while the app is open. Leaving the app stops the server.
 
+### Bluetooth trace
+
+Every launch writes a full trace to `Android/data/com.ktaolab.airwire/files/airwire-YYYYMMDD-HHMMSS.log`, and **Share log** sends it from the phone. It records:
+
+- the phone, its Bluetooth adapter, bonded devices, and devices that were already connected at launch
+- the GATT layout as registered, with attribute handles, and every advertising start or failure
+- every connection change, MTU change and PHY change, each with the status code, device type (LE, classic or dual) and bond state
+- every write the phone receives (`⇐ WRITE`): request id, with or without response, prepared or not, opcode, and a hex dump; plus the `sendResponse` result
+- every CCCD read and write (`⇐ DESC WRITE`), i.e. whether and how the Mac subscribed
+- every reply (`⇒ NOTIFY`): the `notifyCharacteristicChanged` return code, then `onNotificationSent` with its status and delay; replies with no callback after 2 s are logged as STUCK
+
+The screen shows the same lines, except per-packet burst writes, which go only to the file.
+
 ## Mac script spec
 
 The Mac side is a Python 3.9+ script (suggested name `airwire.py`, using `bleak`). It is not in this repo yet; this section is what it must implement.
@@ -85,5 +98,5 @@ Common options: `--address` to skip scanning, and `--timeout` for scanning and c
 
 | Part | State |
 |---|---|
-| Android app | v0.2: on an S25 it receives messages; reply fix in v0.2 still to confirm |
+| Android app | v0.4: on an S25 it receives messages; replies not yet confirmed on the Mac (v0.4 adds a full Bluetooth trace to debug this) |
 | Mac script | spec only (above) |

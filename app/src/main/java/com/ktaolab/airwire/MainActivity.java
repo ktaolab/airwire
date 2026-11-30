@@ -23,16 +23,14 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-import java.text.SimpleDateFormat;
 import java.util.ArrayDeque;
-import java.util.Date;
 import java.util.Locale;
 
 public class MainActivity extends Activity implements BleServer.Listener {
 
     private static final int REQ_PERMS = 1;
     private static final int REQ_ENABLE_BT = 2;
-    private static final int MAX_LOG_LINES = 300;
+    private static final int MAX_LOG_LINES = 500;
 
     private static final int BG = Color.parseColor("#0F1720");
     private static final int CARD = Color.parseColor("#17222D");
@@ -44,7 +42,6 @@ public class MainActivity extends Activity implements BleServer.Listener {
     private BleServer ble;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ArrayDeque<String> logLines = new ArrayDeque<>();
-    private final SimpleDateFormat clock = new SimpleDateFormat("HH:mm:ss.SSS", Locale.US);
 
     private TextView status, counters, lastText, lastBurst, log;
     private ScrollView logScroll;
@@ -66,7 +63,7 @@ public class MainActivity extends Activity implements BleServer.Listener {
     @Override
     protected void onDestroy() {
         ui.removeCallbacks(tick);
-        ble.stop();
+        ble.close();
         super.onDestroy();
     }
 
@@ -88,7 +85,7 @@ public class MainActivity extends Activity implements BleServer.Listener {
         if (requestCode != REQ_PERMS) return;
         for (int r : results) {
             if (r != PackageManager.PERMISSION_GRANTED) {
-                onLog("Nearby devices permission denied: allow it in Settings › Apps › Airwire");
+                onLog(ble.trace.line("Nearby devices permission denied: allow it in Settings › Apps › Airwire"));
                 return;
             }
         }
@@ -98,14 +95,14 @@ public class MainActivity extends Activity implements BleServer.Listener {
     private void startServer() {
         BluetoothAdapter adapter = getSystemService(BluetoothManager.class).getAdapter();
         if (adapter == null) {
-            onLog("This device has no Bluetooth");
+            onLog(ble.trace.line("This device has no Bluetooth"));
             return;
         }
         if (!adapter.isEnabled()) {
             try {
                 startActivityForResult(new Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE), REQ_ENABLE_BT);
             } catch (SecurityException e) {
-                onLog("Turn Bluetooth on, then tap Start");
+                onLog(ble.trace.line("Turn Bluetooth on, then tap Start"));
             }
             return;
         }
@@ -116,7 +113,7 @@ public class MainActivity extends Activity implements BleServer.Listener {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         if (requestCode == REQ_ENABLE_BT) {
             if (resultCode == RESULT_OK) startServer();
-            else onLog("Bluetooth is off — turn it on, then tap Start");
+            else onLog(ble.trace.line("Bluetooth is off — turn it on, then tap Start"));
         }
     }
 
@@ -137,7 +134,7 @@ public class MainActivity extends Activity implements BleServer.Listener {
         title.setText("Airwire");
         root.addView(title);
         TextView sub = text(14, MUTED, false);
-        sub.setText("BLE receive test · run mac/airwire.py on your Mac");
+        sub.setText("BLE receive test · connect from your Mac");
         root.addView(sub);
 
         status = text(16, TEXT, true);
@@ -168,18 +165,26 @@ public class MainActivity extends Activity implements BleServer.Listener {
                 ensurePermissionsThenStart();
             }
         });
-        Button clear = button("Clear log", v -> {
+        Button clear = button("Clear", v -> {
             logLines.clear();
             log.setText("");
         });
-        LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
-        LinearLayout.LayoutParams half2 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
-        half2.leftMargin = dp(10);
-        buttons.addView(toggle, half);
-        buttons.addView(clear, half2);
+        Button share = button("Share log", v -> shareLog());
+        LinearLayout.LayoutParams third = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
+        LinearLayout.LayoutParams third2 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
+        LinearLayout.LayoutParams third3 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
+        third2.leftMargin = dp(8);
+        third3.leftMargin = dp(8);
+        buttons.addView(toggle, third);
+        buttons.addView(clear, third2);
+        buttons.addView(share, third3);
         root.addView(buttons, lp(dp(10)));
 
-        root.addView(label("LOG"), lp(dp(12)));
+        root.addView(label("BLUETOOTH TRACE"), lp(dp(12)));
+        TextView path = text(10, MUTED, false);
+        path.setText("Full trace: " + ble.trace.file().getAbsolutePath());
+        path.setTextIsSelectable(true);
+        root.addView(path);
         log = text(12, MUTED, false);
         log.setTypeface(Typeface.MONOSPACE);
         log.setTextIsSelectable(true);
@@ -232,21 +237,29 @@ public class MainActivity extends Activity implements BleServer.Listener {
                 ? String.format(Locale.US, "\nburst     %d / %d", s.burstReceived, s.burstExpected)
                 : "";
         counters.setText(String.format(Locale.US,
-                "frames    %d\nbytes     %s\nrate      %.1f KB/s\nMTU       %d (%d B payload)\nmessages  %d   pings %d%s",
-                s.frames, human(s.bytes), Math.max(0, rateKBs), s.mtu, s.mtu - 3, s.texts, s.pings, burst));
+                "frames    %d\nbytes     %s\nrate      %.1f KB/s\nMTU       %d (%d B payload)\nmessages  %d   pings %d\nreplies   %d queued · %d sent · %d failed%s",
+                s.frames, human(s.bytes), Math.max(0, rateKBs), s.mtu, s.mtu - 3, s.texts, s.pings,
+                s.repliesQueued, s.repliesConfirmed, s.repliesFailed, burst));
         lastText.setText(s.lastText == null ? "—" : s.lastText);
         lastBurst.setText(s.lastBurst == null ? "—" : s.lastBurst);
     }
 
     @Override
     public void onLog(String line) {
-        String stamped = clock.format(new Date()) + "  " + line;
         ui.post(() -> {
-            logLines.addLast(stamped);
+            logLines.addLast(line);
             while (logLines.size() > MAX_LOG_LINES) logLines.removeFirst();
             log.setText(String.join("\n", logLines));
             logScroll.post(() -> logScroll.fullScroll(View.FOCUS_DOWN));
         });
+    }
+
+    private void shareLog() {
+        Intent send = new Intent(Intent.ACTION_SEND);
+        send.setType("text/plain");
+        send.putExtra(Intent.EXTRA_SUBJECT, "Airwire trace " + ble.trace.file().getName());
+        send.putExtra(Intent.EXTRA_TEXT, ble.trace.tail(400_000));
+        startActivity(Intent.createChooser(send, "Share Bluetooth trace"));
     }
 
     // ---------------------------------------------------------------- view helpers
