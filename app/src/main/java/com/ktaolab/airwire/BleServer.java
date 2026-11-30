@@ -261,7 +261,7 @@ final class BleServer {
                 BluetoothGattDescriptor descriptor, boolean preparedWrite, boolean responseNeeded,
                 int offset, byte[] value) {
             log("Descriptor write " + descriptor.getUuid().toString().substring(4, 8) + " = "
-                    + (value == null ? "null" : java.util.HexFormat.of().formatHex(value)));
+                    + (value == null ? "null" : hex(value)));
             if (Proto.CCCD.equals(descriptor.getUuid())) {
                 boolean on = value != null && value.length > 0 && (value[0] & 0x03) != 0;
                 stats.subscribed = on;
@@ -446,6 +446,12 @@ final class BleServer {
             log("Reply FAILED to send (notify error " + rc + ", to " + dev.getAddress() + ")");
             pump();
         }
+    }
+
+    private static String hex(byte[] v) {
+        StringBuilder sb = new StringBuilder();
+        for (byte x : v) sb.append(String.format("%02x", x));
+        return sb.toString();
     }
 
     private void log(String s) {
