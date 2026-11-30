@@ -65,6 +65,9 @@ final class BleServer {
     private BluetoothDevice peer;
     private final ArrayDeque<Object[]> outbox = new ArrayDeque<>(); // {BluetoothDevice, byte[]}
     private boolean sending;
+    private String inFlight;      // label of the reply the stack is sending, or null
+    private long inFlightSeq;
+    private final android.os.Handler watchdog = new android.os.Handler(android.os.Looper.getMainLooper());
 
     private final ByteArrayOutputStream textBuf = new ByteArrayOutputStream();
     private final ByteArrayOutputStream prepBuf = new ByteArrayOutputStream();
@@ -199,7 +202,7 @@ final class BleServer {
                 peer = device;
                 stats.peer = device.getAddress();
                 stats.mtu = 23;
-                log("Connected: " + device.getAddress());
+                log("Connected: " + device.getAddress() + " (bond state " + device.getBondState() + ")");
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 log("Disconnected: " + device.getAddress() + (status != 0 ? " (status " + status + ")" : ""));
                 if (device.equals(peer)) {
@@ -257,6 +260,8 @@ final class BleServer {
         public void onDescriptorWriteRequest(BluetoothDevice device, int requestId,
                 BluetoothGattDescriptor descriptor, boolean preparedWrite, boolean responseNeeded,
                 int offset, byte[] value) {
+            log("Descriptor write " + descriptor.getUuid().toString().substring(4, 8) + " = "
+                    + (value == null ? "null" : java.util.HexFormat.of().formatHex(value)));
             if (Proto.CCCD.equals(descriptor.getUuid())) {
                 boolean on = value != null && value.length > 0 && (value[0] & 0x03) != 0;
                 stats.subscribed = on;
@@ -276,8 +281,16 @@ final class BleServer {
 
         @Override
         public void onNotificationSent(BluetoothDevice device, int status) {
+            String what;
             synchronized (BleServer.this) {
                 sending = false;
+                what = inFlight;
+                inFlight = null;
+            }
+            if (status != BluetoothGatt.GATT_SUCCESS) {
+                log("Reply " + (what == null ? "PONG" : what) + " NOT sent, status " + status);
+            } else if (what != null) {
+                log("✓ " + what + " went out over the air to " + device.getAddress());
             }
             pump();
         }
@@ -400,7 +413,7 @@ final class BleServer {
             log("→ " + what + " sent" + (stats.subscribed ? "" : " (Mac hasn't subscribed; sending anyway)"));
         }
         synchronized (this) {
-            outbox.add(new Object[]{to, frame});
+            outbox.add(new Object[]{to, frame, what});
         }
         pump();
     }
@@ -413,14 +426,24 @@ final class BleServer {
             Object[] item = outbox.poll();
             dev = (BluetoothDevice) item[0];
             next = (byte[]) item[1];
+            inFlight = (String) item[2];
+            final long seq = ++inFlightSeq;
             sending = true;
+            watchdog.postDelayed(() -> {
+                synchronized (BleServer.this) {
+                    if (!sending || inFlightSeq != seq) return;
+                    sending = false;
+                }
+                log("Reply STUCK: Bluetooth stack never confirmed it was sent (2 s)");
+                pump();
+            }, 2000);
         }
         int rc = server.notifyCharacteristicChanged(dev, tx, false, next);
         if (rc != BluetoothStatusCodes.SUCCESS) {
             synchronized (this) {
                 sending = false;
             }
-            log("Reply FAILED to send (notify error " + rc + ")");
+            log("Reply FAILED to send (notify error " + rc + ", to " + dev.getAddress() + ")");
             pump();
         }
     }
