@@ -63,7 +63,7 @@ final class BleServer {
     private boolean includeName = true;
 
     private BluetoothDevice peer;
-    private final ArrayDeque<byte[]> outbox = new ArrayDeque<>();
+    private final ArrayDeque<Object[]> outbox = new ArrayDeque<>(); // {BluetoothDevice, byte[]}
     private boolean sending;
 
     private final ByteArrayOutputStream textBuf = new ByteArrayOutputStream();
@@ -305,7 +305,7 @@ final class BleServer {
                 stats.texts++;
                 stats.lastText = s;
                 log("TEXT " + t.length + " B: " + (s.length() > 300 ? s.substring(0, 300) + "…" : s));
-                send(ByteBuffer.allocate(9).order(ByteOrder.LITTLE_ENDIAN)
+                send(device, "TEXT_ACK", ByteBuffer.allocate(9).order(ByteOrder.LITTLE_ENDIAN)
                         .put((byte) Proto.OP_TEXT_ACK).putInt(t.length).putInt((int) crc.getValue()).array());
                 break;
             }
@@ -313,7 +313,7 @@ final class BleServer {
                 stats.pings++;
                 byte[] pong = v.clone();
                 pong[0] = (byte) Proto.OP_PONG;
-                send(pong);
+                send(device, null, pong);
                 break;
             }
             case Proto.OP_BURST_START:
@@ -371,7 +371,7 @@ final class BleServer {
                 stats.bursting = false;
                 stats.lastBurst = summary;
                 log("BURST end: " + summary);
-                send(ByteBuffer.allocate(29).order(ByteOrder.LITTLE_ENDIAN)
+                send(device, "BURST_REPORT", ByteBuffer.allocate(29).order(ByteOrder.LITTLE_ENDIAN)
                         .put((byte) Proto.OP_BURST_REPORT)
                         .putInt(received).putInt(burstExpected).putInt(burstCorrupt)
                         .putInt(burstOoo).putInt(burstDup).putInt((int) burstBytes).putInt((int) elapsedMs)
@@ -385,15 +385,22 @@ final class BleServer {
 
     // ---------------------------------------------------------------- notifications
 
-    private void send(byte[] frame) {
-        if (!stats.subscribed) return;
+    /**
+     * Replies always go out, to the device that sent the frame. We don't wait for a CCCD write:
+     * macOS skips it when the link is bonded or another app on the Mac already subscribed,
+     * and the old "subscribed" gate silently dropped every reply in that case.
+     */
+    private void send(BluetoothDevice to, String what, byte[] frame) {
         int max = stats.mtu - 3;
         if (frame.length > max) {
             log("Reply truncated to " + max + " B (MTU " + stats.mtu + ")");
             frame = java.util.Arrays.copyOf(frame, max);
         }
+        if (what != null) {
+            log("→ " + what + " sent" + (stats.subscribed ? "" : " (Mac hasn't subscribed; sending anyway)"));
+        }
         synchronized (this) {
-            outbox.add(frame);
+            outbox.add(new Object[]{to, frame});
         }
         pump();
     }
@@ -402,9 +409,10 @@ final class BleServer {
         BluetoothDevice dev;
         byte[] next;
         synchronized (this) {
-            if (sending || outbox.isEmpty() || peer == null || server == null) return;
-            next = outbox.poll();
-            dev = peer;
+            if (sending || outbox.isEmpty() || server == null) return;
+            Object[] item = outbox.poll();
+            dev = (BluetoothDevice) item[0];
+            next = (byte[]) item[1];
             sending = true;
         }
         int rc = server.notifyCharacteristicChanged(dev, tx, false, next);
@@ -412,7 +420,8 @@ final class BleServer {
             synchronized (this) {
                 sending = false;
             }
-            log("Notify failed (" + rc + ")");
+            log("Reply FAILED to send (notify error " + rc + ")");
+            pump();
         }
     }
 

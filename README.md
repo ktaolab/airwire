@@ -61,7 +61,7 @@ Each GATT write or notification is one frame, `[opcode: u8][payload]`. Integers 
 Notes:
 - A message is split into `TEXT` chunks followed by one `TEXT_END`. Send them with response so they stay in order. Long writes (prepared writes) are also accepted and are treated as a single frame.
 - BURST_REPORT is 29 bytes, so it needs an MTU of 32 or more. `elapsed_ms` runs from the first to the last packet, as measured on the phone.
-- Replies are sent only after the Mac subscribes to TX. Subscribe before sending anything.
+- Subscribe to TX before sending anything; otherwise the Mac drops the replies. Since v0.2 the phone always sends replies, to the device that wrote the frame, and logs `→ TEXT_ACK sent` / `→ BURST_REPORT sent`.
 
 ### Commands
 
@@ -85,5 +85,5 @@ Common options: `--address` to skip scanning, and `--timeout` for scanning and c
 
 | Part | State |
 |---|---|
-| Android app | v0.1: builds, needs a hardware test on an S25 |
+| Android app | v0.2: on an S25 it receives messages; reply fix in v0.2 still to confirm |
 | Mac script | spec only (above) |
